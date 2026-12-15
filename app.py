@@ -1,6 +1,8 @@
+import json
 import sqlite3
+from datetime import datetime, timezone
 
-from flask import Flask, g, jsonify
+from flask import Flask, g, jsonify, request
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bookmarks (
@@ -40,6 +42,28 @@ def create_app(db_path="bookmarks.db"):
     def ping():
         return jsonify({"ok": True})
 
+    @app.post("/bookmarks")
+    def create_bookmark():
+        owner = request.headers.get("X-User-Id")
+        body = request.get_json()
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        conn = db()
+        cur = conn.execute(
+            "INSERT INTO bookmarks (owner, url, url_key, title, tags, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (owner, body["url"], body["url"], body.get("title"),
+             json.dumps(body.get("tags", [])), now),
+        )
+        conn.commit()
+
+        return jsonify({
+            "id": cur.lastrowid,
+            "url": body["url"],
+            "title": body.get("title"),
+            "tags": body.get("tags", []),
+            "created_at": now,
+        }), 201
+    
     return app
 
 
