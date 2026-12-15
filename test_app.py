@@ -43,3 +43,15 @@ def test_same_bookmark_twice_leaves_one_row(tmp_path):
 
     listed = client.get("/bookmarks", headers=headers).get_json()
     assert len(listed["items"]) == 1
+
+def test_half_character_in_title_gives_400(tmp_path):
+    client = make_client(tmp_path)
+    r = client.post("/bookmarks", data='{"url": "https://a.com", "title": "\\ud800"}', headers=headers)
+    assert r.status_code == 400
+    assert r.get_json()["errors"][0]["field"] == "title"
+
+def test_half_character_in_url_gives_400(tmp_path):
+    client = make_client(tmp_path)
+    r = client.post("/bookmarks", data='{"url": "https://a.com/\\ud800"}', headers=headers)
+    assert r.status_code == 400
+    assert r.get_json()["errors"][0]["field"] == "url"

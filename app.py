@@ -12,11 +12,21 @@ MAX_TAGS = 10
 MAX_TAG_LENGTH = 30
 ALLOWED_FIELDS = ["url", "title", "tags"]
 
+def has_bad_characters(text):
+    # like "\ud800" is valid JSON but sqlite can't store it
+    try:
+        text.encode("utf-8")
+        return False
+    except UnicodeEncodeError:
+        return True
+    
 def check_url(url):
     # Type has to be checked first or .strip() crashes on numbers
     if not isinstance(url, str):
         return "must be a string"
-
+    if has_bad_characters(url):
+        return "contains characters that can't be saved"
+    
     url = url.strip()
     if url == "":
         return "must not be empty"
@@ -102,6 +112,10 @@ def validate_bookmark(body):
             errors.append({"field": "title", "message": "must be a string"})
         elif len(title) > MAX_TITLE_LENGTH:
             errors.append({"field": "title", "message": f"must be at most {MAX_TITLE_LENGTH} characters"})
+        elif len(title) > MAX_TITLE_LENGTH:
+            errors.append({"field": "title", "message": f"must be at most {MAX_TITLE_LENGTH} characters"})
+        elif has_bad_characters(title):
+            errors.append({"field": "title", "message": "contains characters that can't be saved"})
 
     if "tags" in body:
         tags = body["tags"]
