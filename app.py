@@ -1,7 +1,7 @@
 import json
 import sqlite3
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from flask import Flask, g, jsonify, request
 from werkzeug.exceptions import HTTPException
@@ -36,6 +36,22 @@ def check_url(url):
     if not parts.hostname:
         return "must include a website name, like example.com"
     return None
+
+def make_url_key(url):
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = parts.hostname.lower()
+    if ":" in host:  # ipv6 addresses need their brackets back
+        host = f"[{host}]"
+
+    # :80 and :443 are the defaults so they don't change the page
+    port = parts.port
+    if port and not (scheme == "http" and port == 80) and not (scheme == "https" and port == 443):
+        host = f"{host}:{port}"
+
+    path = parts.path.rstrip("/") or "/"
+    # no fragment (the #part), it never changes which page you get
+    return urlunsplit((scheme, host, path, parts.query, ""))
 
 def validate_bookmark(body):
     errors = []
@@ -140,21 +156,32 @@ def create_app(db_path="bookmarks.db"):
         tags = body.get("tags", [])
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
+        url_key = make_url_key(url)
         conn = db()
-        cur = conn.execute(
-            "INSERT INTO bookmarks (owner, url, url_key, title, tags, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (owner, url, url, title, json.dumps(tags), now),
-        )
-        conn.commit()
+
+        try:
+            conn.execute(
+                "INSERT INTO bookmarks (owner, url, url_key, title, tags, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (owner, url, url_key, title, json.dumps(tags), now),
+            )
+            conn.commit()
+            status = 201
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            status = 200  # already saved, we just return the old one
+
+        row = conn.execute(
+            "SELECT * FROM bookmarks WHERE owner = ? AND url_key = ?", (owner, url_key)
+        ).fetchone()
 
         return jsonify({
-            "id": cur.lastrowid,
-            "url": url,
-            "title": title,
-            "tags": tags,
-            "created_at": now,
-        }), 201
+            "id": row["id"],
+            "url": row["url"],
+            "title": row["title"],
+            "tags": json.loads(row["tags"]),
+            "created_at": row["created_at"],
+        }), status
     
     return app
 
