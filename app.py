@@ -53,6 +53,32 @@ def make_url_key(url):
     # no fragment (the #part), it never changes which page you get
     return urlunsplit((scheme, host, path, parts.query, ""))
 
+def row_to_dict(row):
+    return {
+        "id": row["id"],
+        "url": row["url"],
+        "title": row["title"],
+        "tags": json.loads(row["tags"]),
+        "created_at": row["created_at"],
+    }
+
+def owner_error(owner):
+    if owner == "" or len(owner) > 64:
+        return {"field": "X-User-Id", "message": "header is required (max 64 characters)"}
+    return None
+
+def check_number(name, raw, default, low, high):
+    # returns (number, None) or (None, error)
+    if raw is None:
+        return default, None
+    # isascii matters: "²".isdigit() is True but int("²") crashes
+    if not (raw.isascii() and raw.isdigit()) or len(raw) > 9:
+        return None, {"field": name, "message": "must be a whole number"}
+    number = int(raw)
+    if number < low or number > high:
+        return None, {"field": name, "message": f"must be between {low} and {high}"}
+    return number, None
+
 def validate_bookmark(body):
     errors = []
 
@@ -182,6 +208,58 @@ def create_app(db_path="bookmarks.db"):
             "tags": json.loads(row["tags"]),
             "created_at": row["created_at"],
         }), status
+
+    @app.get("/bookmarks")
+    def list_bookmarks():
+        owner = request.headers.get("X-User-Id", "")
+        limit, limit_error = check_number("limit", request.args.get("limit"), 20, 1, 100)
+        offset, offset_error = check_number("offset", request.args.get("offset"), 0, 0, 1000000)
+
+        errors = [e for e in (owner_error(owner), limit_error, offset_error) if e]
+        if errors:
+            return jsonify({"errors": errors}), 400
+
+        rows = db().execute(
+            "SELECT * FROM bookmarks WHERE owner = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+            (owner, limit, offset),
+        ).fetchall()
+
+        return jsonify({"items": [row_to_dict(r) for r in rows], "limit": limit, "offset": offset})
+
+    def find_bookmark(bookmark_id):
+        # returns (row, None) or (None, error response)
+        owner = request.headers.get("X-User-Id", "")
+        errors = []
+        if owner_error(owner):
+            errors.append(owner_error(owner))
+        if not (bookmark_id.isascii() and bookmark_id.isdigit()) or len(bookmark_id) > 18:
+            errors.append({"field": "id", "message": "must be a whole number"})
+        if errors:
+            return None, (jsonify({"errors": errors}), 400)
+
+        row = db().execute(
+            "SELECT * FROM bookmarks WHERE id = ? AND owner = ?", (int(bookmark_id), owner)
+        ).fetchone()
+        if row is None:
+            return None, (jsonify({"errors": [{"field": "id", "message": "no bookmark with that id"}]}), 404)
+        return row, None
+
+    @app.get("/bookmarks/<bookmark_id>")
+    def get_bookmark(bookmark_id):
+        row, error = find_bookmark(bookmark_id)
+        if error:
+            return error
+        return jsonify(row_to_dict(row))
+
+    @app.delete("/bookmarks/<bookmark_id>")
+    def delete_bookmark(bookmark_id):
+        row, error = find_bookmark(bookmark_id)
+        if error:
+            return error
+        conn = db()
+        conn.execute("DELETE FROM bookmarks WHERE id = ?", (row["id"],))
+        conn.commit()
+        return "", 204
     
     return app
 
